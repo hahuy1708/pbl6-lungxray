@@ -200,6 +200,7 @@ def get_patient_history(
                     preds = x.ai_result.predictions_payload.get("predictions", [])
 
                 ai_data = {
+                    "model_version": x.ai_result.model_version,
                     "predicted_category": x.ai_result.predicted_category,
                     "confidence_score": float(x.ai_result.confidence_score) if x.ai_result.confidence_score is not None else 0.0,
                     "mask_image_url": generate_presigned_url(x.ai_result.mask_image_url),

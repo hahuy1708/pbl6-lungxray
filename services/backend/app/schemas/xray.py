@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from typing import Optional, List, Any
+from typing import Optional, List, Any, Literal
 from datetime import datetime
 
 class PredictionGroup(BaseModel):
@@ -9,6 +9,8 @@ class PredictionGroup(BaseModel):
     probability: float
     threshold: float
     flagged: bool
+    critical_threshold: Optional[float] = None
+    level: Optional[Literal["below", "warning", "critical"]] = None
 
 class AIDiagnosticResultResponse(BaseModel):
     id: int

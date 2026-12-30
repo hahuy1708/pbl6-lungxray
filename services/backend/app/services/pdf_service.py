@@ -1,4 +1,5 @@
 import io
+from datetime import datetime
 from reportlab.lib.pagesizes import A4
 from reportlab.lib import colors
 from reportlab.lib.units import cm
@@ -85,7 +86,7 @@ def generate_medical_report_pdf(encounter: Encounter) -> bytes:
 
     # Tiêu đề phiếu khám
     story.append(Paragraph("PHIẾU KHÁM BỆNH NGOẠI TRÚ & KẾT QUẢ X-QUANG", title_style))
-    story.append(Paragraph("(Kết quả hỗ trợ sàng lọc bệnh lý phổi bằng Học sâu ResNet18 & U-Net)", subtitle_style))
+    story.append(Paragraph("(Kết quả hỗ trợ sàng lọc bệnh lý phổi bằng học sâu)", subtitle_style))
     story.append(HRFlowable(width="100%", thickness=1.5, color=colors.HexColor("#0284c7"), spaceAfter=10))
 
     # 2. Thông tin hành chính bệnh nhân
@@ -148,6 +149,7 @@ def generate_medical_report_pdf(encounter: Encounter) -> bytes:
     
     if latest_xray and latest_xray.ai_result:
         ai = latest_xray.ai_result
+        model_name = {"densenet121_crop_bce": "DenseNet-121 BCE", "resnet18_crop": "ResNet18"}.get(ai.model_version, "AI")
         
         # Thử đọc ảnh overlay hoặc ảnh gốc từ R2 nhúng vào PDF
         try:
@@ -162,8 +164,12 @@ def generate_medical_report_pdf(encounter: Encounter) -> bytes:
         if ai.predictions_payload and isinstance(ai.predictions_payload, dict):
             preds = ai.predictions_payload.get("predictions", [])
             for p in preds:
-                flag_str = "CẢNH BÁO" if p.get("flagged") else "Bình thường"
-                predictions_text += f"• <b>{p.get('name')}:</b> {(p.get('probability', 0)*100):.1f}% (Ngưỡng {p.get('threshold', 0)*100:.1f}%) - <i>{flag_str}</i><br/>"
+                thresholds = f"Ngưỡng {p.get('threshold', 0):.1%}"
+                flag_str = "CẢNH BÁO" if p.get("flagged") else "Dưới ngưỡng"
+                if p.get("critical_threshold") is not None:
+                    thresholds = f"Warning {p['threshold']:.1%}, Critical {p['critical_threshold']:.1%}"
+                    flag_str = {"critical": "Critical", "warning": "Warning"}.get(p.get("level"), "Dưới ngưỡng")
+                predictions_text += f"• <b>{p.get('name')}:</b> {p.get('probability', 0):.1%} ({thresholds}) - <i>{flag_str}</i><br/>"
         elif ai.predicted_category:
             predictions_text = f"• <b>Đánh giá:</b> {ai.predicted_category}<br/>"
             if ai.confidence_score:
@@ -177,7 +183,7 @@ def generate_medical_report_pdf(encounter: Encounter) -> bytes:
                 [
                     Paragraph("<b>Kỹ thuật chụp:</b> X-quang ngực thẳng 2D số hóa", body_style),
                     Paragraph("<b>Phân đoạn:</b> U-Net trích xuất tự động vùng phế trường", body_style),
-                    Paragraph("<b>Phân loại bệnh lý phổi (ResNet18):</b>", bold_body_style),
+                    Paragraph(f"<b>Phân loại bệnh lý phổi ({model_name}):</b>", bold_body_style),
                     Paragraph(predictions_text, body_style),
                     Spacer(1, 0.2 * cm),
                     Paragraph(f"<b>Nhận xét của Bác sĩ điều trị:</b><br/>{ai.doctor_comment or 'Đồng thuận với kết quả khảo sát hình ảnh.'}", body_style)

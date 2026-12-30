@@ -12,7 +12,7 @@ from app.models.encounter import Encounter
 from app.models.xray_image import XrayImage
 from app.models.ai_result import AIDiagnosticResult
 from app.models.user import User
-from app.schemas.xray import XrayImageResponse, DoctorCommentUpdate, AIDiagnosticResultResponse
+from app.schemas.xray import XrayImageResponse, DoctorCommentUpdate, AIDiagnosticResultResponse, PredictionGroup
 from app.api.deps import require_roles, get_client_ip, verify_encounter_access
 from app.services.r2_storage import upload_fileobj_to_r2, upload_bytes_to_r2, get_object_bytes_from_r2, generate_presigned_url, delete_from_r2
 from app.services.audit_service import record_audit_log
@@ -178,7 +178,7 @@ async def trigger_ai_diagnosis(
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles(["DOCTOR", "ADMIN"]))
 ):
-    """UC007: Kích hoạt pipeline AI U-Net & ResNet18 phân loại 3 nhóm nguy cơ (Không có Mock Mode)"""
+    """UC007: Chạy U-Net và phân loại ba nhóm trên vùng phổi đã cắt."""
     xray = db.query(XrayImage).filter(XrayImage.id == xray_id).first()
     if not xray:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Không tìm thấy tệp ảnh X-quang.")
@@ -237,12 +237,33 @@ async def trigger_ai_diagnosis(
         )
 
     ai_data = response.json()
-    classification = ai_data.get("classification", {})
-    if "error" in classification:
+    classification = ai_data.get("classification")
+    if not isinstance(classification, dict) or not classification.get("model"):
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail=f"Lỗi phân loại AI: {classification['error']}"
+            detail="Thiếu kết quả hoặc phiên bản mô hình phân loại."
         )
+    try:
+        groups = [PredictionGroup.model_validate(p) for p in classification["predictions"]]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail="Kết quả phân loại không hợp lệ.") from exc
+    if sorted(p.id for p in groups) != ["g1", "g2", "g3"]:
+        raise HTTPException(status_code=502, detail="Kết quả phân loại cần đủ ba nhóm.")
+
+    flagged_names = [p.name for p in groups if p.flagged]
+    if classification["model"] == "densenet121_crop_bce":
+        if any(p.level is None or p.critical_threshold is None for p in groups):
+            raise HTTPException(status_code=502, detail="Thiếu ngưỡng hoặc mức cảnh báo DenseNet.")
+        alerts = []
+        for level in ("critical", "warning"):
+            ids = [p.id.upper() for p in groups if p.level == level]
+            if ids:
+                alerts.append(f"{level.title()} {', '.join(ids)}")
+        predicted_category = " · ".join(alerts) or "Dưới ngưỡng cả ba nhóm"
+    elif flagged_names:
+        predicted_category = f"Cảnh báo: {', '.join(flagged_names)}"
+    else:
+        predicted_category = "Dưới ngưỡng cả ba nhóm"
 
     # 3. Upload mask, crop và overlay lên Cloudflare R2
     xray_prefix = os.path.dirname(xray.image_url)
@@ -264,15 +285,8 @@ async def trigger_ai_diagnosis(
             detail=f"Không thể lưu ảnh phân đoạn lên R2: {str(e)}"
         )
 
-    # 4. Trích xuất 3 nhóm dự đoán và điểm tin cậy
-    predictions = classification.get("predictions", [])
-    flagged_names = [p["name"] for p in predictions if p.get("flagged")]
-    if flagged_names:
-        predicted_category = f"Cảnh báo: {', '.join(flagged_names)}"
-    else:
-        predicted_category = "Phổi bình thường (Âm tính theo ngưỡng)"
-
-    max_prob = max([p.get("probability", 0.0) for p in predictions]) if predictions else float(ai_data.get("confidence", 0.0))
+    # 4. Điểm cao nhất trong ba nhóm
+    max_prob = max(p.probability for p in groups)
 
     seg_metadata = {
         "bbox": ai_data.get("bbox"),
@@ -291,7 +305,7 @@ async def trigger_ai_diagnosis(
         existing_result.confidence_score = max_prob
         existing_result.predictions_payload = classification
         existing_result.segmentation_metadata = seg_metadata
-        existing_result.model_version = classification.get("model", "resnet18_crop")
+        existing_result.model_version = classification["model"]
         db.commit()
         db.refresh(existing_result)
         result_record = existing_result
@@ -305,7 +319,7 @@ async def trigger_ai_diagnosis(
             confidence_score=max_prob,
             predictions_payload=classification,
             segmentation_metadata=seg_metadata,
-            model_version=classification.get("model", "resnet18_crop")
+            model_version=classification["model"]
         )
         db.add(result_record)
         db.commit()
@@ -333,7 +347,7 @@ async def trigger_ai_diagnosis(
         "overlay_image_url": generate_presigned_url(result_record.overlay_image_url),
         "predicted_category": result_record.predicted_category,
         "confidence_score": float(result_record.confidence_score),
-        "predictions": predictions,
+        "predictions": classification["predictions"],
         "doctor_comment": result_record.doctor_comment,
         "created_at": result_record.created_at,
         "model_version": result_record.model_version,
