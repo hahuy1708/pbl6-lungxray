@@ -41,18 +41,22 @@ Two public datasets are used, and each has what the other lacks:
 ### Pipeline
  
 1. **Train segmentation.** A U-Net is trained on 704 image–mask pairs (Montgomery 138, Shenzhen 566) to predict a lung mask.
-2. **Prepare NIH crops and labels.** The trained U-Net (frozen, used only as preprocessing) runs over a patient-level subset of NIH. Valid images are cropped to the lung region. NIH findings are mapped into three independent groups: Mass/Nodule; selected pleural and air-space findings; and other findings. Invalid segmentation results are excluded. Splits are patient-level, with the official NIH test list used for testing.
-3. **Train classification.** ResNet18 is fine-tuned on the lung crops. The selected checkpoint is `resnet18_crop_best.pth`; the full-image checkpoint is a comparison model and is not used for deployment.
-4. **Inference.** The web application sends an uploaded image to segmentation, then sends the resulting lung crop to the classifier. The classifier returns three probabilities and validation-selected thresholds. The same crop and normalization steps are used for training and inference.
+2. **Prepare NIH crops and labels.** The benchmark uses 60,385 images split by patient. Frozen U-Net produces lung crops. The benchmark falls back to full images when segmentation fails. The application rejects invalid segmentation results.
+3. **Train classification.** DenseNet-121 with weighted BCE reached a validation Macro-AUC of 0.7620 at epoch 7 and a test Macro-AUC of 0.7422 on 6,455 images in the [five-model benchmark](https://www.kaggle.com/code/lexuanbavu/pbl6-all-models-benchmark-60385?scriptVersionId=385445701).
+4. **Inference.** Segmentation sends the unmasked crop to ONNX Runtime. The classifier applies sigmoid independently to three logits and compares each score with validation thresholds for Warning and Critical.
 ```text
 Masks dataset ──► U-Net (lung segmentation)
                         │  frozen, used as preprocessing
-NIH X-rays ─────────────┴──► lung crops + 3 grouped labels ──► ResNet18
+NIH X-rays ─────────────┴──► lung crops + 3 grouped labels ──► DenseNet-121
  
-Serving:  upload ──► segmentation ──► lung crop ──► ResNet18 ──► 3 group probabilities
+Serving:  upload ──► segmentation ──► lung crop ──► DenseNet-121 (ONNX) ──► 3 group probabilities
 ```
  
-NIH labels are mined automatically from radiology reports and may be noisy. The three outputs are independent labels, not a normal/abnormal diagnosis. The notebook selects thresholds to target at least 90% sensitivity on validation; the reported test specificities are low (about 10.5%–32.5%), so these predictions should be interpreted cautiously.
+NIH labels are mined automatically from radiology reports and may be noisy. Warning targets at least 90% validation sensitivity, with test specificity ranging from 11.1% to 36.5%. Critical maximizes Youden's J on validation. These thresholds do not establish clinical severity.
+
+### Classification model files
+
+Copy both `densenet121_bce_best.onnx` and `densenet121_bce_best.onnx.data` from the [benchmark output](https://www.kaggle.com/code/lexuanbavu/pbl6-all-models-benchmark-60385/output) into `services/classification-api/weights/` before starting Compose. Keep their original names. See the [model notes](services/classification-api/weights/densenet121_bce_best.txt) for preprocessing, thresholds and local tests.
 
 
 ## ⚠️ Medical Disclaimer

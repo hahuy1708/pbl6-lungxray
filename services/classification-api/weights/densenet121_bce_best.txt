@@ -1,0 +1,114 @@
+DENSENET121_BCE_BEST.ONNX - MODEL PHÂN LOẠI X-QUANG PHỔI
+
+==================================================
+1. FILE VÀ NGUỒN
+==================================================
+- Notebook Kaggle của lexuanbavu, phiên bản 2
+  https://www.kaggle.com/code/lexuanbavu/pbl6-all-models-benchmark-60385?scriptVersionId=385445701
+- Tên thí nghiệm  : densenet121_crop_bce
+- Checkpoint gốc  : models/densenet121_crop_bce_best.pth (PyTorch state_dict)
+- Graph ONNX      : densenet121_bce_best.onnx       (977.271 byte)
+- Trọng số ngoài  : densenet121_bce_best.onnx.data  (28.072.448 byte)
+- Cần cả hai file ONNX cùng tên gốc, cùng thư mục services/classification-api/weights/.
+  Compose mount thư mục này vào /app/weights ở chế độ chỉ đọc.
+  Git bỏ qua hai file nhị phân. Chép riêng lên server trước khi deploy.
+  Workflow deploy.yml kiểm tra SHA-256 của từng file.
+
+==================================================
+2. KIẾN TRÚC
+==================================================
+- DenseNet-121 từ torchvision, khởi tạo bằng trọng số ImageNet.
+- Lớp classifier tuyến tính nhận 1.024 đặc trưng, trả 3 logits.
+- Bản Weighted BCE được chọn theo Macro-AUC. SE-Block + Focal Loss là thí nghiệm khác.
+- ONNX Runtime CPU, input "input" float32 [N, 3, 224, 224], output "output" [N, 3].
+- Dùng sigmoid đúng một lần sau khi chạy graph. Các nhóm có thể đồng thời vượt ngưỡng.
+
+==================================================
+3. DỮ LIỆU HUẤN LUYỆN
+==================================================
+- NIH ChestX-ray14, tập con 60.385 ảnh của 30.805 bệnh nhân.
+- Chia theo bệnh nhân, seed 42. Train 45.857 | validation 8.073 | test 6.455.
+- 14 nhãn gộp thành 3 nhóm. No Finding tương ứng [0, 0, 0].
+  G1  Mass, Nodule
+  G2  Atelectasis, Effusion, Pleural_Thickening, Pneumothorax
+  G3  Consolidation, Infiltration, Pneumonia, Edema, Emphysema, Fibrosis,
+      Cardiomegaly, Hernia
+
+==================================================
+4. TIỀN XỬ LÝ ĐẦU VÀO
+==================================================
+1) U-Net phân đoạn ảnh gốc. Lấy result.crop theo hộp bao có đệm lề 8%,
+   giữ nền trong hộp. Không dùng crop_masked hoặc ảnh overlay.
+2) Segmentation API mã hóa crop thành PNG và gửi qua Docker tới POST /predict.
+3) Đọc ảnh xám uint8 bằng OpenCV, resize 224 x 224 với INTER_AREA.
+4) Chuyển float32, chia 255, dùng cùng ảnh xám cho cả ba kênh.
+5) Chuẩn hóa ImageNet theo (x - mean) / std, đưa về [1, 3, 224, 224].
+   Mean = [0.485, 0.456, 0.406]   Std = [0.229, 0.224, 0.225]
+
+==================================================
+5. HUẤN LUYỆN VÀ CHỌN CHECKPOINT
+==================================================
+- Loss           : BCEWithLogitsLoss với pos_weight tính từ tập train.
+- Learning rate  : classifier 1e-4, backbone 1e-5.
+- Chạy 20 epoch. Chọn epoch 7 theo Macro-AUC validation cao nhất, 0,7620.
+- Notebook nạp lại checkpoint ở chế độ eval rồi xuất ONNX trên CPU.
+
+==================================================
+6. ĐẦU RA VÀ NGƯỠNG TRÊN VALIDATION
+==================================================
+- model = densenet121_crop_bce, task = three_group_multi_label.
+- Thứ tự API cố định G1, G2, G3. Giao diện sắp xếp theo điểm giảm dần.
+- Warning chọn ngưỡng lớn nhất có sensitivity >= 90% trên validation.
+- Critical chọn ngưỡng tối đa hóa Youden J = TPR - FPR trên validation.
+  Tính từ labels3g/val_y.npy và models/val_probs_densenet121_crop_bce.npy.
+
+      Warning (threshold)   Critical (critical_threshold)
+  G1  0.073974609375        0.1800537109375
+  G2  0.1385498046875       0.29443359375
+  G3  0.263671875           0.4189453125
+
+- p >= Critical            -> level = critical, flagged = true
+- Warning <= p < Critical  -> level = warning,  flagged = true
+- p < Warning              -> level = below,    flagged = false
+- So sánh trước khi làm tròn. Chỉ làm tròn lúc hiển thị.
+- Backend lưu model_version và predictions_payload trong bảng ai_diagnostic_results.
+  Hồ sơ ResNet18 cũ vẫn dùng ngưỡng và kết quả đã lưu.
+
+==================================================
+7. KẾT QUẢ BENCHMARK TRÊN 6.455 ẢNH TEST
+==================================================
+      ROC-AUC    Sensitivity tại Warning    Specificity tại Warning
+  G1  0,7737              94,94%                     22,06%
+  G2  0,8142              95,28%                     36,46%
+  G3  0,6386              93,91%                     11,14%
+
+- Macro-AUC = 0,7422, cao nhất trong 5 cấu hình. Đây là trung bình ba AUC,
+  không phải tỷ lệ phân loại đúng. Bản SE + Focal đạt Macro-AUC 0,7368.
+
+==================================================
+8. GIỚI HẠN ĐÃ BIẾT
+==================================================
+- Nhãn NIH được trích từ báo cáo tự động và có thể nhiễu.
+- 3.239/3.385 ảnh test có nhãn No Finding vượt ít nhất một ngưỡng Warning.
+- Critical là ngưỡng thống kê, không xác định tình trạng cấp cứu hay độ nặng.
+  G1 không phải xác suất ung thư. Kết quả chỉ dùng cho mục đích học tập.
+- Benchmark dùng ảnh full thay crop trong 363 ca test phân đoạn không hợp lệ.
+  API từ chối các ca này. Chưa đánh giá lại toàn bộ tập test qua web.
+
+==================================================
+9. KIỂM TRA LOCAL
+==================================================
+- Trong services/classification-api, sau khi có hai file ONNX và dependencies
+  python -m unittest discover -s tests -v
+- Từ thư mục gốc repo, khi đã đặt thêm unet_best.pth cho segmentation
+  docker compose up -d --build classification-api segmentation-api
+  curl.exe -fsS -F "file=@D:\PBL6\dataset\Segmentation\imagesTs\MCUCXR_0006_0.png" http://127.0.0.1:8000/segment/crops
+- Xem classification.model, predictions và timing_seconds. Gửi ảnh X-quang
+  gốc vào /segment/crops, chỉ gửi crop khi gọi trực tiếp /predict nội bộ.
+
+Đối chiếu local trên CPU với cùng ảnh crop từ U-Net, 30/12/2026.
+Ảnh                 G1 ONNX     G2 ONNX     G3 ONNX     Sai lệch lớn nhất so với PyTorch
+MCUCXR_0006_0.png   0,258630    0,660733    0,455171    0,00000132 hoặc thấp hơn
+MCUCXR_0011_0.png   0,031351    0,010694    0,054173    0,00000045 hoặc thấp hơn
+Hai runtime cho cùng mức cảnh báo ở cả sáu đầu ra. Phép thử này kiểm tra
+tính nhất quán của bản xuất ONNX, không đánh giá độ chính xác lâm sàng.
