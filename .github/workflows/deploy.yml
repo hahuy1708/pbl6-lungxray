@@ -18,8 +18,8 @@ jobs:
         run: |
           cp .env.example .env
           docker compose config -q
-      - name: Build backend và frontend
-        run: docker compose build backend frontend
+      - name: Build backend, frontend và classifier
+        run: docker compose build backend frontend classification-api
 
   deploy:
     needs: test
@@ -35,8 +35,13 @@ jobs:
           git merge --ff-only ${{ github.sha }}
       - name: Kiểm tra model segmentation đã được chép lên server
         run: test -s ~/pbl6-lungxray/services/segmentation-api/weights/unet_best.pth
-      - name: Kiểm tra model classification đã được chép lên server
-        run: test -s ~/pbl6-lungxray/services/classification-api/weights/resnet18_crop_best.pth
+      - name: Kiểm tra graph và trọng số DenseNet-121 BCE
+        run: |
+          cd ~/pbl6-lungxray/services/classification-api/weights
+          sha256sum -c <<'EOF'
+          387dc2f9bd8a114145ae5ad59f269e5fb17282126a8f551d7c4d9aa62aead7cb  densenet121_bce_best.onnx
+          23d823115076ea8767db6887af7b5b330582423f296780dd85fb1d01498c4913  densenet121_bce_best.onnx.data
+          EOF
       - name: Khởi động lại hệ thống (bật cloudflared for production)
         run: |
           cd ~/pbl6-lungxray

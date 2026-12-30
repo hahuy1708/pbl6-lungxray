@@ -6,11 +6,6 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install torch==2.5.1+cpu torchvision==0.20.1+cpu \
-      --index-url https://pypi.org/simple \
-      --extra-index-url https://download.pytorch.org/whl/cpu
-
 COPY requirements.txt .
 RUN --mount=type=cache,target=/root/.cache/pip \
     pip install -r requirements.txt

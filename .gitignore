@@ -1,6 +1,8 @@
 .env
 *.pt
 *.pth
+*.onnx
+*.onnx.data
 __pycache__/
 venv/
 services/frontend/node_modules/

@@ -3,7 +3,7 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from app.classifier import LungFindingClassifier
 
 app = FastAPI(title="Classification API")
-classifier = LungFindingClassifier("weights/resnet18_crop_best.pth")
+classifier = LungFindingClassifier("weights/densenet121_bce_best.onnx")
 
 @app.get("/")
 def root():
