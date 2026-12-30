@@ -8,10 +8,11 @@ interface RiskBadgeProps {
   size?: 'sm' | 'md' | 'lg';
 }
 
-type Tone = 'flagged' | 'clear' | 'pending';
+type Tone = 'flagged' | 'warning' | 'clear' | 'pending';
 
 const TONE: Record<Tone, string> = {
   flagged: 'border-flag-500/40 bg-flag-50 text-flag-500',
+  warning: 'border-amber-500/40 bg-amber-50 text-amber-800',
   clear: 'border-clear-500/40 bg-clear-50 text-clear-500',
   pending: 'border-chrome-200 bg-chrome-100 text-chrome-600',
 };
@@ -35,7 +36,10 @@ export const RiskBadge: React.FC<RiskBadgeProps> = ({
   let tone: Tone = 'pending';
   let text = 'Chưa phân tích';
 
-  if (flagged.length > 0 || legacyFlag) {
+  if (category && predictions?.some((p) => p.level)) {
+    tone = flagged.some((p) => p.level === 'critical') ? 'flagged' : flagged.length ? 'warning' : 'clear';
+    text = category;
+  } else if (flagged.length > 0 || legacyFlag) {
     tone = 'flagged';
     text = flagged.length > 0
       ? `Vượt ngưỡng: ${flagged.map((f) => f.name).join('; ')}`

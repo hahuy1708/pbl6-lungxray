@@ -3,6 +3,7 @@ import { ZoomIn, ZoomOut, RotateCcw, Trash2 } from 'lucide-react';
 import { XrayImage, PredictionItem } from '../../types';
 import { RiskBadge } from '../common/RiskBadge';
 import { xrayService } from '../../services/xrayService';
+import { classifierName } from '../../utils/format';
 
 interface XRayViewerProps {
   xray: XrayImage;
@@ -10,11 +11,6 @@ interface XRayViewerProps {
   onCommentSaved?: () => void;
   onDelete?: () => Promise<void>;
 }
-
-const MODEL_NOTE =
-  'Phân đoạn: U-Net, huấn luyện trên Montgomery và Shenzhen. ' +
-  'Phân loại: ResNet18, 3 nhóm đa nhãn, mỗi nhóm có ngưỡng riêng được chọn trên tập validation để ưu tiên độ nhạy. ' +
-  'Kết quả chỉ hỗ trợ sàng lọc.';
 
 const segButton = (on: boolean) =>
   `rounded-sm px-2.5 py-1 text-sm transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500 ${
@@ -27,24 +23,31 @@ const iconButton =
 const GroupRow: React.FC<{ p: PredictionItem }> = ({ p }) => {
   const prob = Math.min(100, p.probability * 100);
   const thr = Math.min(100, p.threshold * 100);
+  const critical = p.critical_threshold == null ? null : p.critical_threshold * 100;
+  const warning = p.level === 'warning';
+  const label = p.level === 'critical' ? 'Critical' : warning ? 'Warning' : null;
   return (
     <li className="py-3 first:pt-0 last:pb-0">
       <div className="flex items-baseline justify-between gap-3">
-        <span className="text-sm font-medium text-chrome-900">{p.name}</span>
-        <span className={`shrink-0 text-xs font-medium ${p.flagged ? 'text-flag-500' : 'text-clear-500'}`}>
-          {p.flagged ? 'Vượt ngưỡng' : 'Dưới ngưỡng'}
+        <span className="text-sm font-medium text-chrome-900">{p.id.toUpperCase()} · {p.name}</span>
+        <span className={`shrink-0 text-xs font-medium ${warning ? 'text-amber-800' : p.flagged ? 'text-flag-500' : 'text-clear-500'}`}>
+          {label ?? (p.flagged ? 'Vượt ngưỡng' : 'Dưới ngưỡng')}
         </span>
       </div>
       <div className="relative mt-2 h-1.5 rounded-sm bg-chrome-200" aria-hidden="true">
         <div
-          className={`absolute inset-y-0 left-0 rounded-sm ${p.flagged ? 'bg-flag-500' : 'bg-clear-500'}`}
+          className={`absolute inset-y-0 left-0 rounded-sm ${warning ? 'bg-amber-500' : p.flagged ? 'bg-flag-500' : 'bg-clear-500'}`}
           style={{ width: `${prob}%` }}
         />
         <div className="absolute -bottom-1 -top-1 w-px bg-chrome-900" style={{ left: `${thr}%` }} />
+        {critical !== null && (
+          <div className="absolute -bottom-1 -top-1 w-px bg-chrome-900" style={{ left: `${critical}%` }} />
+        )}
       </div>
-      <div className="mt-1.5 flex justify-between font-mono text-xs tabular-nums text-chrome-600">
+      <div className="mt-1.5 flex flex-wrap justify-between gap-x-2 font-mono text-xs tabular-nums text-chrome-600">
         <span>Xác suất {prob.toFixed(1)}%</span>
-        <span>Ngưỡng {thr.toFixed(1)}%</span>
+        <span>{critical === null ? 'Ngưỡng' : 'Warning'} {thr.toFixed(1)}%</span>
+        {critical !== null && <span>Critical {critical.toFixed(1)}%</span>}
       </div>
       {p.conditions && p.conditions.length > 0 && (
         <p className="mt-1 text-xs leading-relaxed text-chrome-600">{p.conditions.join(', ')}</p>
@@ -197,11 +200,11 @@ export const XRayViewer: React.FC<XRayViewerProps> = ({ xray, isLocked = false, 
         <div className="border-t border-ink-800 bg-white text-chrome-900">
           <div className="grid gap-6 p-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)] md:p-5">
             <div className="space-y-3">
-              <p className="text-sm text-chrome-600">Kết quả phân loại</p>
+              <p className="text-sm text-chrome-600">Kết quả phân loại · {classifierName(aiResult.model_version)}</p>
               <RiskBadge
                 category={aiResult.predicted_category}
                 predictions={predictions}
-                confidenceScore={Number(aiResult.confidence_score)}
+                confidenceScore={predictions.length ? undefined : Number(aiResult.confidence_score)}
                 size="lg"
               />
               <p className="text-sm leading-relaxed text-chrome-600">
@@ -209,13 +212,17 @@ export const XRayViewer: React.FC<XRayViewerProps> = ({ xray, isLocked = false, 
               </p>
               <details className="text-sm text-chrome-600">
                 <summary className="cursor-pointer text-chrome-900 underline underline-offset-2">Thông tin mô hình</summary>
-                <p className="mt-2 leading-relaxed">{MODEL_NOTE}</p>
+                <p className="mt-2 leading-relaxed">
+                  U-Net phân đoạn phổi. Mô hình phân loại đánh giá độc lập ba nhóm trên ảnh cắt.
+                  {predictions.some((p) => p.critical_threshold != null) &&
+                    ' Warning ưu tiên độ nhạy. Critical dùng chỉ số Youden. Hai ngưỡng thống kê này không xác định mức độ nặng.'}
+                </p>
               </details>
             </div>
 
             {predictions.length > 0 ? (
               <ul aria-label="Xác suất từng nhóm" className="divide-y divide-chrome-200">
-                {predictions.map((p) => (
+                {[...predictions].sort((a, b) => b.probability - a.probability).map((p) => (
                   <GroupRow key={p.id} p={p} />
                 ))}
               </ul>

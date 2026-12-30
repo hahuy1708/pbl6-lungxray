@@ -61,6 +61,7 @@ export interface PatientHistoryItem {
     image_url: string;
     uploaded_at: string;
     ai_result?: {
+        model_version?: string;
       predicted_category: string;
       confidence_score: number;
       mask_image_url?: string;
@@ -76,6 +77,8 @@ export interface PredictionItem {
   conditions?: string[];
   probability: number;
   threshold: number;
+  critical_threshold?: number | null;
+  level?: 'below' | 'warning' | 'critical' | null;
   flagged: boolean;
 }
 

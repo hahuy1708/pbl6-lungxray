@@ -21,7 +21,7 @@ import {
 import { Patient, PatientHistoryItem } from '../../types';
 import { patientService } from '../../services/patientService';
 import { Modal } from '../common/Modal';
-import { maskCard } from '../../utils/format';
+import { classifierName, maskCard } from '../../utils/format';
 
 interface PatientHistoryModalProps {
   patient: Patient | null;
@@ -253,8 +253,9 @@ export const PatientHistoryModal: React.FC<PatientHistoryModalProps> = ({
                                   <Eye className="w-5 h-5" />
                                 </span>
                                 {img.ai_result && (
-                                  <span className="absolute bottom-0 inset-x-0 bg-ink-950/90 p-1 text-[10px] text-white text-center font-bold truncate">
-                                    {img.ai_result.predicted_category || 'Đã phân tích'} {img.ai_result.confidence_score ? `(${(Number(img.ai_result.confidence_score) * 100).toFixed(1)}%)` : ''}
+                                  <span className="absolute bottom-0 inset-x-0 bg-ink-950/90 p-1 text-[10px] text-white text-center font-bold">
+                                    <span className="block">{classifierName(img.ai_result.model_version)}</span>
+                                    {img.ai_result.predicted_category || 'Đã phân tích'}
                                   </span>
                                 )}
                               </button>
